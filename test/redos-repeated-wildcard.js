@@ -41,7 +41,9 @@ describe('repeated extglobs containing wildcards (CVE-2026-112366)', () => {
     '+(*[[:alpha:]])', '+([[:alpha:]]*)', '+(a|[[:upper:]]*)', '[[:alpha:]]/+(*a)', '[[:alpha:]]+(*.js|*.ts)',
     'x{+(*a)}', '{+(*)}', 'x{*(*a|b)}', '{*(b*)}a', '.{+(*)}', 'ab+(*a)',
     // Star-free groups (braces, `@(...)`, `?(...)`) inside the body.
-    '+(*.{js,ts})', '*(*.@(js|ts))', '+({a,b}*)', '+(*.{js,ts})x', '+(*.?(js))'
+    '+(*.{js,ts})', '*(*.@(js|ts))', '+({a,b}*)', '+(*.{js,ts})x', '+(*.?(js))',
+    // A globstar right before the extglob is demoted to a star when it opens.
+    '**+(*a)', 'x/**+(*.js)', '{+(*})'
   ];
 
   it('should compile no wildcard inside a repeat', () => {
@@ -162,6 +164,11 @@ describe('repeated extglobs containing wildcards (CVE-2026-112366)', () => {
   });
 
   it('should keep a lazy `?` after a rewritten repeat meaningless', () => {
+    // With `capture` the `?` makes the capture group optional; keep it.
+    assert(isMatch('/', '/+(*.b)?', { capture: true }));
+    // After quoted text the `?` belongs to that text.
+    assert(isMatch('a', '+(*a)"b"?'));
+    assert(isMatch('ab', '+(*a)"b"?'));
     assert(!isMatch('x', '+(*.js)?x'));
     assert(isMatch('a.jsx', '+(*.js)?x'));
     assert(!isMatch('ac', 'a+(*b)?c'));
@@ -179,7 +186,7 @@ describe('repeated extglobs containing wildcards (CVE-2026-112366)', () => {
   });
 
   it('should catch nested wildcard repeats the final check used to miss', () => {
-    for (const [pattern, options] of [['(*){0000000001,}x', { nobrace: true }], ['(\\S+)+x', {}], ['{+(*})', {}], ['{a,+(*})', {}]]) {
+    for (const [pattern, options] of [['(*){0000000001,}x', { nobrace: true }], ['(\\S+)+x', {}], ['{a,+(*})', {}], ['(*a){1,30}', { nobrace: true }], ['[.]+(+()a|*(**[.])a', {}]]) {
       const re = makeRe(pattern, options);
       assert(re.test(pattern), `${pattern}: ${re.source}`);
     }
@@ -197,6 +204,7 @@ describe('repeated extglobs containing wildcards (CVE-2026-112366)', () => {
       pm.makeRe('+(*a)'.repeat(13000));
       pm.makeRe('@('.repeat(10000) + '*' + ')+'.repeat(10000));
       pm.makeRe('{a,*b}+'.repeat(9000));
+      pm.makeRe(')+'.repeat(32768));
     `;
     execFileSync(process.execPath, ['-e', script], { timeout: 5000 });
   });
