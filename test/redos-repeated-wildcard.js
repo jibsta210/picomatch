@@ -1,0 +1,127 @@
+'use strict';
+
+const assert = require('assert');
+const path = require('path');
+const { execFileSync } = require('child_process');
+const picomatch = require('..');
+const { isMatch, makeRe } = picomatch;
+
+/**
+ * CVE-2026-112366 (GHSA-fc5q-39xc-vjpf): a wildcard inside a repeated extglob,
+ * such as `+(*)` or `+(*a)`, nested one unbounded quantifier inside another and
+ * backtracked exponentially on short input that almost matched.
+ */
+
+const unprotected = options => ({ ...options, maxExtglobRecursion: false });
+const optionSets = [{}, { dot: true }, { windows: true }, { bash: true }, { capture: true }, { nocase: true }];
+
+const shortInputs = (() => {
+  const alphabet = ['a', 'b', '.', '/', '\\', '\n', 'x'];
+  const inputs = [''];
+  let prev = [''];
+  for (let len = 1; len <= 4; len++) {
+    const next = [];
+    for (const p of prev) for (const c of alphabet) next.push(p + c);
+    inputs.push(...next);
+    prev = next;
+  }
+  return inputs;
+})();
+
+const isLiteral = (re, pattern) => re.test(pattern) && /\\[+*]\\\(/.test(re.source);
+const NESTED_WILDCARD = /\((?:\?:)?[^()]*(?:\[\^[^\]]*\]|\.)\*\??[^()]*\)[*+]/;
+
+describe('repeated extglobs containing wildcards (CVE-2026-112366)', () => {
+  const rewritten = [
+    '+(*)', '*(*)', '+(*a)', '*(*a)', '+(a*)', '+(*)a', '*(*)a', '+(a*b)', '+(*a)b', 'x+(*a)', 'x+(*a)y',
+    '+(?*a)', '+(*?)a', '+(*.js)', '*(*.js)x', '+(*[ab])', '+([ab]*)c', '+(*.[jt]s)', '+(**a)',
+    '+(*.js|*.ts)', '+(a*|b*)', '+(*a|*b)', '+(a*|b)', '*(a*|b)', '+(*a|b)', '+(*a|[bc]x)', '+(a*|[bc])',
+    'a/+(*a)/b', '**/+(*a)', '+(*a)/**', '+(*a)+(*b)', '+(!(a))', '*(!(f))', '*(!(foo))', '+(!(*.js))'
+  ];
+
+  it('should compile no wildcard inside a repeat', () => {
+    for (const pattern of rewritten) {
+      for (const options of optionSets) {
+        const source = makeRe(pattern, options).source;
+        assert(!NESTED_WILDCARD.test(source), `${pattern} ${JSON.stringify(options)}: ${source}`);
+      }
+    }
+  });
+
+  it('should rewrite rather than literalize them with the default options', () => {
+    for (const pattern of rewritten) {
+      assert(!isLiteral(makeRe(pattern), pattern), pattern);
+    }
+  });
+
+  it('should match exactly what the unprotected regex matches', () => {
+    for (const pattern of rewritten) {
+      for (const options of optionSets) {
+        const before = makeRe(pattern, unprotected(options));
+        const after = makeRe(pattern, options);
+        // Where no exact rewrite exists (in bash mode `.*?` cannot match a
+        // newline that `?` can), the existing literal safeguard applies.
+        if (isLiteral(after, pattern)) continue;
+        for (const input of shortInputs) {
+          assert.strictEqual(after.test(input), before.test(input), `${pattern} ${JSON.stringify(options)} ${JSON.stringify(input)}`);
+        }
+      }
+    }
+  });
+
+  it('should keep matching the usual examples', () => {
+    assert(isMatch('abc', '+(*)'));
+    assert(isMatch('aba', '+(*a)'));
+    assert(!isMatch('ab', '+(*a)'));
+    assert(isMatch('foo.js', '+(*.js|*.ts)'));
+    assert(isMatch('foo.jsbar.ts', '+(*.js|*.ts)'));
+    assert(!isMatch('foo.md', '+(*.js|*.ts)'));
+    assert(isMatch('ax', '*(a*|b)'));
+    assert(isMatch('bbax', '*(a*|b)'));
+    assert(isMatch('', '*(a*|b)', { dot: true }) === isMatch('', '*(a*|b)', unprotected({ dot: true })));
+    assert(isMatch('xay', 'x+(*a)y'));
+    assert(!isMatch('a/a', '+(*a)'));
+    assert(isMatch('fff', '*(!(f))'));
+    assert(!isMatch('f', '*(!(f))'));
+  });
+
+  it('should keep the same capture groups', () => {
+    for (const pattern of ['+(*a)', '+(*.js|*.ts)', '+(a*|[bc])', '+(*a|[bc]x)']) {
+      const groups = re => new RegExp(`${re.source}|`).exec('').length;
+      assert.strictEqual(groups(makeRe(pattern, { capture: true })), groups(makeRe(pattern, unprotected({ capture: true }))), pattern);
+    }
+  });
+
+  it('should treat wildcard repeats it cannot rewrite exactly as literals', () => {
+    for (const pattern of ['+(a*|*b)', '+(@(*a))', '+(*a/b)', '+(**)', '+(!(a)b)', '+(a*(*b))', '+(*[,-0])']) {
+      assert(isMatch(pattern, pattern), pattern);
+      assert(!isMatch('aaa', pattern), pattern);
+    }
+  });
+
+  it('should leave escaped stars, plain alternations and the opt-out alone', () => {
+    assert.strictEqual(makeRe('+(\\*a)').source, makeRe('+(\\*a)', unprotected()).source);
+    assert(isMatch('*a*a', '+(\\*a)'));
+    assert.strictEqual(makeRe('+(foo|bar)').source, makeRe('+(foo|bar)', unprotected()).source);
+    assert.strictEqual(makeRe('*(f*(o))').source, makeRe('*(f*(o))', unprotected()).source);
+    assert(/\)\+/.test(makeRe('+(*a)', { maxExtglobRecursion: false }).source));
+  });
+
+  it('should finish hostile input quickly', () => {
+    const script = `
+      const pm = require(${JSON.stringify(path.resolve(__dirname, '..'))});
+      const patterns = ${JSON.stringify([...rewritten, '+(a*|*b)', '+(@(*a))', '+(!(a)b)'])};
+      const inputs = [];
+      for (const run of ['a', 'ab', 'a.', 'b', 'x']) {
+        for (const end of ['!', '/', '\\\\', '\\n', '']) inputs.push(run.repeat(48 / run.length) + end, 'x' + run.repeat(48 / run.length) + end);
+      }
+      for (const pattern of patterns) {
+        for (const options of ${JSON.stringify(optionSets)}) {
+          const re = pm.makeRe(pattern, options);
+          for (const input of inputs) re.test(input);
+        }
+      }
+    `;
+    execFileSync(process.execPath, ['-e', script], { timeout: 10000 });
+  });
+});
