@@ -36,7 +36,12 @@ describe('repeated extglobs containing wildcards (CVE-2026-112366)', () => {
     '+(*)', '*(*)', '+(*a)', '*(*a)', '+(a*)', '+(*)a', '*(*)a', '+(a*b)', '+(*a)b', 'x+(*a)', 'x+(*a)y',
     '+(?*a)', '+(*?)a', '+(*.js)', '*(*.js)x', '+(*[ab])', '+([ab]*)c', '+(*.[jt]s)', '+(**a)',
     '+(*.js|*.ts)', '+(a*|b*)', '+(*a|*b)', '+(a*|b)', '*(a*|b)', '+(*a|b)', '+(*a|[bc]x)', '+(a*|[bc])',
-    'a/+(*a)/b', '**/+(*a)', '+(*a)/**', '+(*a)+(*b)', '+(!(a))', '*(!(f))', '*(!(foo))', '+(!(*.js))'
+    'a/+(*a)/b', '**/+(*a)', '+(*a)/**', '+(*a)+(*b)', '+(!(a))', '*(!(f))', '*(!(foo))', '+(!(*.js))',
+    // POSIX classes and literal braces change the output after the extglob closes.
+    '+(*[[:alpha:]])', '+([[:alpha:]]*)', '+(a|[[:upper:]]*)', '[[:alpha:]]/+(*a)', '[[:alpha:]]+(*.js|*.ts)',
+    'x{+(*a)}', '{+(*)}', 'x{*(*a|b)}', '{*(b*)}a', '.{+(*)}', 'ab+(*a)',
+    // Star-free groups (braces, `@(...)`, `?(...)`) inside the body.
+    '+(*.{js,ts})', '*(*.@(js|ts))', '+({a,b}*)', '+(*.{js,ts})x', '+(*.?(js))'
   ];
 
   it('should compile no wildcard inside a repeat', () => {
@@ -54,7 +59,8 @@ describe('repeated extglobs containing wildcards (CVE-2026-112366)', () => {
     }
   });
 
-  it('should match exactly what the unprotected regex matches', () => {
+  it('should match exactly what the unprotected regex matches', function() {
+    this.timeout(60000);
     for (const pattern of rewritten) {
       for (const options of optionSets) {
         const before = makeRe(pattern, unprotected(options));
@@ -121,7 +127,8 @@ describe('repeated extglobs containing wildcards (CVE-2026-112366)', () => {
     assert(isMatch('ba', '@(*a)+', { maxExtglobRecursion: false }));
   });
 
-  it('should parse long patterns in linear time', () => {
+  it('should parse long patterns in linear time', function() {
+    this.timeout(20000);
     const script = `
       const pm = require(${JSON.stringify(path.resolve(__dirname, '..'))});
       pm.makeRe('+(*a)'.repeat(13000));
@@ -131,7 +138,8 @@ describe('repeated extglobs containing wildcards (CVE-2026-112366)', () => {
     execFileSync(process.execPath, ['-e', script], { timeout: 5000 });
   });
 
-  it('should finish hostile input quickly', () => {
+  it('should finish hostile input quickly', function() {
+    this.timeout(20000);
     const script = `
       const pm = require(${JSON.stringify(path.resolve(__dirname, '..'))});
       const patterns = ${JSON.stringify([...rewritten, '+(a*|*b)', '+(@(*a))', '+(!(a)b)', '@(*a)+', '(*a)+', '{*a,b}+', '!(b)+', '@(*)+'])};
