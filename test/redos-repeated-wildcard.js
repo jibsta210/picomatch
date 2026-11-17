@@ -28,6 +28,7 @@ const shortInputs = (() => {
   return inputs;
 })();
 
+const POSIX_REBUILD_LOSS = new Set(['+(a|[[:upper:]]*)', '[[:alpha:]]+(*.js|*.ts)']);
 const isLiteral = (re, pattern) => re.test(pattern) && /\\[+*]\\\(/.test(re.source);
 const NESTED_WILDCARD = /\((?:\?:)?[^()]*(?:\[\^[^\]]*\]|\.)\*\??[^()]*\)[*+]/;
 
@@ -68,11 +69,21 @@ describe('repeated extglobs containing wildcards (CVE-2026-112366)', () => {
         // Where no exact rewrite exists (in bash mode `.*?` cannot match a
         // newline that `?` can), the existing literal safeguard applies.
         if (isLiteral(after, pattern)) continue;
+        // 2.x drops text merged before a POSIX class when it rebuilds its
+        // output (fixed in 4.x by 563f534), so its unprotected regex is wrong
+        // there; the rewrite keeps the text, as 4.x does.
+        if (POSIX_REBUILD_LOSS.has(pattern)) continue;
         for (const input of shortInputs) {
           assert.strictEqual(after.test(input), before.test(input), `${pattern} ${JSON.stringify(options)} ${JSON.stringify(input)}`);
         }
       }
     }
+  });
+
+  it('should keep text before a POSIX class, as 4.x does', () => {
+    assert(isMatch('a', '+(a|[[:upper:]]*)'));
+    assert(isMatch('Bx', '+(a|[[:upper:]]*)'));
+    assert(isMatch('afoo.js', '[[:alpha:]]+(*.js|*.ts)'));
   });
 
   it('should keep matching the usual examples', () => {
@@ -149,6 +160,45 @@ describe('repeated extglobs containing wildcards (CVE-2026-112366)', () => {
       }
     `;
     execFileSync(process.execPath, ['-e', script], { timeout: 10000 });
+  });
+
+  it('should keep quoted text in a rewritten body', () => {
+    assert(!isMatch('evil.sh', '+(*".js")'));
+    assert(isMatch('a.js', '+(*".js")'));
+    assert(!isMatch('src/x.js', 'src/+(*".min").js'));
+    assert(isMatch('src/x.min.js', 'src/+(*".min").js'));
+    assert(isMatch('*a', '+("*"*)'));
+    assert(!isMatch('a', '+("*"*)'));
+    assert(isMatch('*x', '*({b,"*"}*)'));
+  });
+
+  it('should keep a lazy `?` after a rewritten repeat meaningless', () => {
+    assert(!isMatch('x', '+(*.js)?x'));
+    assert(isMatch('a.jsx', '+(*.js)?x'));
+    assert(!isMatch('ac', 'a+(*b)?c'));
+    assert(!isMatch('.js', '+({a,b}*)?.js'));
+  });
+
+  it('should survive brace ranges that pop the extglob tokens', function() {
+    this.timeout(20000);
+    const script = `
+      const pm = require(${JSON.stringify(path.resolve(__dirname, '..'))});
+      for (const p of ['({a..!(b}))+', '@({a..!(b}x))+', '{a..+(b})', '{a..*(b})x', '{a..?(b})']) pm.makeRe(p);
+    `;
+    execFileSync(process.execPath, ['-e', script], { timeout: 10000 });
+    assert(/\)\+\)\$$/.test(makeRe('*/({a..c})+').source));
+  });
+
+  it('should catch nested wildcard repeats the final check used to miss', () => {
+    for (const [pattern, options] of [['(*){0000000001,}x', { nobrace: true }], ['(\\S+)+x', {}], ['{+(*})', {}], ['{a,+(*})', {}]]) {
+      const re = makeRe(pattern, options);
+      assert(re.test(pattern), `${pattern}: ${re.source}`);
+    }
+    // A literal fallback keeps the pattern's leading negation.
+    assert(isMatch('b', '!a(*){2,}', { nobrace: true }));
+    assert(!isMatch('a(*){2,}', '!a(*){2,}', { nobrace: true }));
+    // `+(!(x))` is rewritten in capture mode too.
+    assert(!/\\\+\\\(/.test(makeRe('+(!(a))b', { capture: true }).source));
   });
 
   it('should parse long patterns in linear time', function() {
