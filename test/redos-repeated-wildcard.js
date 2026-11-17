@@ -127,6 +127,30 @@ describe('repeated extglobs containing wildcards (CVE-2026-112366)', () => {
     assert(isMatch('ba', '@(*a)+', { maxExtglobRecursion: false }));
   });
 
+  it('should never return a nested wildcard repeat, even for malformed patterns', function() {
+    this.timeout(20000);
+    // Unbalanced parentheses are repaired after the extglob checks ran, which
+    // could still leave a wildcard inside a repeat; these become literals.
+    const cases = [
+      ['(*|+((""))', {}], ['((*)|+()', {}], ['(*|*(())', {}], ['({*,}|()*', { regex: true }],
+      ['a({*,}|+(\\))', {}], ['(*|+((""\\]))', {}], ['{*,}\\*', { unescape: true }],
+      ['*([^/]\\*)', { unescape: true }]
+    ];
+    for (const [pattern, options] of cases) {
+      const re = makeRe(pattern, options);
+      assert(!NESTED_WILDCARD.test(re.source), `${pattern}: ${re.source}`);
+      assert(re.test(pattern), `${pattern}: ${re.source}`);
+    }
+    const script = `
+      const pm = require(${JSON.stringify(path.resolve(__dirname, '..'))});
+      for (const [pattern, options] of ${JSON.stringify(cases)}) {
+        const re = pm.makeRe(pattern, options);
+        for (const run of ['a', 'ab', 'x']) for (const end of ['!', '/', '']) re.test(run.repeat(48 / run.length) + end);
+      }
+    `;
+    execFileSync(process.execPath, ['-e', script], { timeout: 10000 });
+  });
+
   it('should parse long patterns in linear time', function() {
     this.timeout(20000);
     const script = `
