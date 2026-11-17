@@ -107,10 +107,34 @@ describe('repeated extglobs containing wildcards (CVE-2026-112366)', () => {
     assert(/\)\+/.test(makeRe('+(*a)', { maxExtglobRecursion: false }).source));
   });
 
+  it('should read a regex `+` after a group with a wildcard literally, as bash does', () => {
+    for (const pattern of ['@(*a)+', '(*a)+', '{*a,b}+', '!(b)+', '@(*)+', '+(*a)+', '@(x@(*a))+']) {
+      const source = makeRe(pattern).source;
+      assert(!NESTED_WILDCARD.test(source), `${pattern}: ${source}`);
+      assert(/\\\+\)\$$/.test(source), `${pattern}: ${source}`);
+    }
+    assert(isMatch('ba+', '@(*a)+'));
+    assert(!isMatch('ba', '@(*a)+'));
+    assert(isMatch('abb', 'a(b)+'));
+    assert(isMatch('abab', '@(a|b)+'));
+    assert(isMatch('ab', '[ab]+'));
+    assert(isMatch('ba', '@(*a)+', { maxExtglobRecursion: false }));
+  });
+
+  it('should parse long patterns in linear time', () => {
+    const script = `
+      const pm = require(${JSON.stringify(path.resolve(__dirname, '..'))});
+      pm.makeRe('+(*a)'.repeat(13000));
+      pm.makeRe('@('.repeat(10000) + '*' + ')+'.repeat(10000));
+      pm.makeRe('{a,*b}+'.repeat(9000));
+    `;
+    execFileSync(process.execPath, ['-e', script], { timeout: 5000 });
+  });
+
   it('should finish hostile input quickly', () => {
     const script = `
       const pm = require(${JSON.stringify(path.resolve(__dirname, '..'))});
-      const patterns = ${JSON.stringify([...rewritten, '+(a*|*b)', '+(@(*a))', '+(!(a)b)'])};
+      const patterns = ${JSON.stringify([...rewritten, '+(a*|*b)', '+(@(*a))', '+(!(a)b)', '@(*a)+', '(*a)+', '{*a,b}+', '!(b)+', '@(*)+'])};
       const inputs = [];
       for (const run of ['a', 'ab', 'a.', 'b', 'x']) {
         for (const end of ['!', '/', '\\\\', '\\n', '']) inputs.push(run.repeat(48 / run.length) + end, 'x' + run.repeat(48 / run.length) + end);
