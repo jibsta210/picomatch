@@ -151,6 +151,45 @@ describe('repeated extglobs containing wildcards (CVE-2026-112366)', () => {
     execFileSync(process.execPath, ['-e', script], { timeout: 10000 });
   });
 
+  it('should keep quoted text in a rewritten body', () => {
+    assert(!isMatch('evil.sh', '+(*".js")'));
+    assert(isMatch('a.js', '+(*".js")'));
+    assert(!isMatch('src/x.js', 'src/+(*".min").js'));
+    assert(isMatch('src/x.min.js', 'src/+(*".min").js'));
+    assert(isMatch('*a', '+("*"*)'));
+    assert(!isMatch('a', '+("*"*)'));
+    assert(isMatch('*x', '*({b,"*"}*)'));
+  });
+
+  it('should keep a lazy `?` after a rewritten repeat meaningless', () => {
+    assert(!isMatch('x', '+(*.js)?x'));
+    assert(isMatch('a.jsx', '+(*.js)?x'));
+    assert(!isMatch('ac', 'a+(*b)?c'));
+    assert(!isMatch('.js', '+({a,b}*)?.js'));
+  });
+
+  it('should survive brace ranges that pop the extglob tokens', function() {
+    this.timeout(20000);
+    const script = `
+      const pm = require(${JSON.stringify(path.resolve(__dirname, '..'))});
+      for (const p of ['({a..!(b}))+', '@({a..!(b}x))+', '{a..+(b})', '{a..*(b})x', '{a..?(b})']) pm.makeRe(p);
+    `;
+    execFileSync(process.execPath, ['-e', script], { timeout: 10000 });
+    assert(/\)\+\)\$$/.test(makeRe('*/({a..c})+').source));
+  });
+
+  it('should catch nested wildcard repeats the final check used to miss', () => {
+    for (const [pattern, options] of [['(*){0000000001,}x', { nobrace: true }], ['(\\S+)+x', {}], ['{+(*})', {}], ['{a,+(*})', {}]]) {
+      const re = makeRe(pattern, options);
+      assert(re.test(pattern), `${pattern}: ${re.source}`);
+    }
+    // A literal fallback keeps the pattern's leading negation.
+    assert(isMatch('b', '!a(*){2,}', { nobrace: true }));
+    assert(!isMatch('a(*){2,}', '!a(*){2,}', { nobrace: true }));
+    // `+(!(x))` is rewritten in capture mode too.
+    assert(!/\\\+\\\(/.test(makeRe('+(!(a))b', { capture: true }).source));
+  });
+
   it('should parse long patterns in linear time', function() {
     this.timeout(20000);
     const script = `
