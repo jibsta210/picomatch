@@ -1,0 +1,14 @@
+{"kind":"mismatch","p":"x?({+(A|**\\[|[A-Z])})","o":{},"input":"","makeRe":[true,false],"isMatch":[false,false],"after":"^(?:x(?:\\{(?:A|[^/]*?\\[|[A-Z])(?:A|[A-Z])*\\})?)$","before":"$^"}
+{"kind":"mismatch","p":"x?({+(A|**\\[|[A-Z])})","o":{"dot":true},"input":"","makeRe":[true,false],"isMatch":[false,false],"after":"^(?:x(?:\\{(?:A|[^/]*?\\[|[A-Z])(?:A|[A-Z])*\\})?)$","before":"$^"}
+{"kind":"mismatch","p":"x?({+(A|**\\[|[A-Z])})","o":{"windows":true},"input":"","makeRe":[true,false],"isMatch":[false,false],"after":"^(?:x(?:\\{(?:A|[^\\\\/]*?\\[|[A-Z])(?:A|[A-Z])*\\})?)$","before":"$^"}
+{"kind":"mismatch","p":"x?({+(A|**\\[|[A-Z])})","o":{"bash":true},"input":"","makeRe":[true,false],"isMatch":[false,false],"after":"^(?:x(?:\\{(?:A|.*?\\[|[A-Z])(?:A|[A-Z])*\\})?)$","before":"$^"}
+{"kind":"mismatch","p":"x?({+(A|**\\[|[A-Z])})","o":{"nocase":true},"input":"","makeRe":[true,false],"isMatch":[false,false],"after":"^(?:x(?:\\{(?:A|[^/]*?\\[|[A-Z])(?:A|[A-Z])*\\})?)$","before":"$^"}
+{"kind":"mismatch","p":"x?({+(A|**\\[|[A-Z])})","o":{"posix":true},"input":"","makeRe":[true,false],"isMatch":[false,false],"after":"^(?:x(?:\\{(?:A|[^/]*?\\[|[A-Z])(?:A|[A-Z])*\\})?)$","before":"$^"}
+{"kind":"mismatch","p":"x?({+(A|**\\[|[A-Z])})","o":{"flags":"s"},"input":"","makeRe":[true,false],"isMatch":[false,false],"after":"^(?:x(?:\\{(?:A|[^/]*?\\[|[A-Z])(?:A|[A-Z])*\\})?)$","before":"$^"}
+{"kind":"mismatch","p":"x?({+(A|**\\[|[A-Z])})","o":{"flags":"i"},"input":"","makeRe":[true,false],"isMatch":[false,false],"after":"^(?:x(?:\\{(?:A|[^/]*?\\[|[A-Z])(?:A|[A-Z])*\\})?)$","before":"$^"}
+{"kind":"mismatch","p":"x?({+(A|**\\[|[A-Z])})","o":{"dot":true,"windows":true},"input":"","makeRe":[true,false],"isMatch":[false,false],"after":"^(?:x(?:\\{(?:A|[^\\\\/]*?\\[|[A-Z])(?:A|[A-Z])*\\})?)$","before":"$^"}
+{"kind":"mismatch","p":"x?({+(A|**\\[|[A-Z])})","o":{"bash":true,"flags":"s"},"input":"","makeRe":[true,false],"isMatch":[false,false],"after":"^(?:x(?:\\{(?:A|.*?\\[|[A-Z])(?:A|[A-Z])*\\})?)$","before":"$^"}
+{"kind":"mismatch","p":"x?({+(A|**\\[|[A-Z])})","o":{"contains":true},"input":"","makeRe":[true,false],"isMatch":[false,false],"after":"(?:x(?:\\{(?:A|[^/]*?\\[|[A-Z])(?:A|[A-Z])*\\})?)","before":"$^"}
+{"kind":"mismatch","p":"x?({+(A|**\\[|[A-Z])})","o":{"matchBase":true},"input":"","makeRe":[true,false],"isMatch":[false,false],"after":"^(?:x(?:\\{(?:A|[^/]*?\\[|[A-Z])(?:A|[A-Z])*\\})?)$","before":"$^"}
+{"kind":"mismatch","p":"x?({+(A|**\\[|[A-Z])})","o":{"strictSlashes":true},"input":"","makeRe":[true,false],"isMatch":[false,false],"after":"^(?:x(?:\\{(?:A|[^/]*?\\[|[A-Z])(?:A|[A-Z])*\\})?)$","before":"$^"}
+{"kind":"mismatch","p":"x?({+(A|**\\[|[A-Z])})","o":{"posix":true,"nocase":true},"input":"","makeRe":[true,false],"isMatch":[false,false],"after":"^(?:x(?:\\{(?:A|[^/]*?\\[|[A-Z])(?:A|[A-Z])*\\})?)$","before":"$^"}

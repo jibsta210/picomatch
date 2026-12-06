@@ -1,0 +1,16 @@
+SLOW "+(a?|a)"        {"windows":true}   SIGKILL
+SLOW "+(a?|a)"        {}                 SIGKILL
+SLOW "+(a?|a)"        {"dot":true}       SIGKILL
+SLOW "+(a?|a)"        {"bash":true}      SIGKILL
+SLOW "+(a?|a)"        {"capture":true}   SIGKILL
+SLOW "+([a]|a)"       {}                 SIGKILL
+SLOW "+([a]|a)"       {"dot":true}       SIGKILL
+SLOW "+([a]|a)"       {"windows":true}   SIGKILL
+SLOW "+([a]|a)"       {"bash":true}      SIGKILL
+SLOW "+([a]|a)"       {"capture":true}   SIGKILL
+SLOW "+(a|[ab])"      {}                 SIGKILL
+SLOW "+(a|[ab])"      {"dot":true}       SIGKILL
+SLOW "+(a|[ab])"      {"bash":true}      SIGKILL
+SLOW "+(a|[ab])"      {"windows":true}   SIGKILL
+SLOW "+(a|[ab])"      {"capture":true}   SIGKILL
+15 slow (pattern,options) pairs of 310

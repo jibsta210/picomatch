@@ -1,0 +1,89 @@
+diff --git a/lib/parse.js b/lib/parse.js
+index 267cc88..a2cf5dd 100644
+--- a/lib/parse.js
++++ b/lib/parse.js
+@@ -659,6 +659,70 @@ const flattenRepeatedWildcard = (bodySource, type, stars, flags) => {
+   return type === 'star' ? `(?:${output})?` : output;
+ };
+ 
++/**
++ * True when a regex source repeats, with `*`, `+` or `{n,}`, a group that
++ * itself holds a repeated wildcard (a negated class or `.` under `*`, `+` or
++ * `{n,}`, or a repeated group of them). That nesting is what backtracks
++ * exponentially. Lookarounds are skipped: they are atomic in JavaScript.
++ * Linear in the length of the source.
++ */
++
++const hasNestedWildcardRepeat = source => {
++  const stack = [{ wild: false, wildRepeat: false, look: false }];
++  let i = 0;
++
++  const unboundedAt = j => {
++    const ch = source[j];
++    return ch === '*' || ch === '+' || (ch === '{' && /^\{\d+,\}/.test(source.slice(j, j + 12)));
++  };
++
++  while (i < source.length) {
++    const ch = source[i];
++    const frame = stack[stack.length - 1];
++    let atomWild = false;
++    let group;
++
++    if (ch === '\\') {
++      i += 2;
++    } else if (ch === '[') {
++      atomWild = source[i + 1] === '^';
++      i++;
++      if (source[i] === '^') i++;
++      if (source[i] === ']') i++;
++      while (i < source.length && source[i] !== ']') {
++        if (source[i] === '\\') i++;
++        i++;
++      }
++      i++;
++    } else if (ch === '(') {
++      stack.push({ wild: false, wildRepeat: false, look: /^\(\?<?[=!]/.test(source.slice(i, i + 4)) });
++      i++;
++      continue;
++    } else if (ch === ')') {
++      group = stack.length > 1 ? stack.pop() : { wild: false, wildRepeat: false, look: false };
++      i++;
++    } else {
++      atomWild = ch === '.';
++      i++;
++    }
++
++    const parent = stack[stack.length - 1];
++    const repeated = unboundedAt(i);
++
++    if (group) {
++      if (group.look) continue;
++      if (repeated && group.wildRepeat) return true;
++      if (group.wild) parent.wild = true;
++      if (group.wildRepeat || (repeated && group.wild)) parent.wildRepeat = true;
++    } else if (atomWild) {
++      frame.wild = true;
++      if (repeated) frame.wildRepeat = true;
++    }
++  }
++
++  return false;
++};
++
+ /**
+  * Parse the given input string.
+  * @param {String} input
+@@ -1695,6 +1759,13 @@ const parse = (input, options) => {
+     }
+   }
+ 
++  // Last line of defence for CVE-2026-112366: however the pattern got there
++  // (unbalanced parentheses are repaired after the extglob checks ran), never
++  // return a regex that repeats a wildcard inside an unbounded repeat.
++  if (opts.maxExtglobRecursion !== false && hasNestedWildcardRepeat(state.output)) {
++    state.output = input.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&');
++  }
++
+   return state;
+ };
+ 

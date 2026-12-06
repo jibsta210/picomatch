@@ -1,0 +1,2 @@
+{"kind":"mismatch","p":"?({+(**)})*","o":{"bash":true},"input":"","makeRe":[true,false],"isMatch":[false,false],"after":"^(?:(?=.)(?:\\{(?:.*?)\\})?.*?\\/?)$","before":"$^"}
+{"kind":"mismatch","p":"?({+(**)})*","o":{"bash":true,"flags":"s"},"input":"","makeRe":[true,false],"isMatch":[false,false],"after":"^(?:(?=.)(?:\\{(?:.*?)\\})?.*?\\/?)$","before":"$^"}

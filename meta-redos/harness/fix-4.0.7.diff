@@ -1,0 +1,276 @@
+diff --git a/lib/parse.js b/lib/parse.js
+index 2920751..03759be 100644
+--- a/lib/parse.js
++++ b/lib/parse.js
+@@ -346,6 +346,204 @@ const analyzeRepeatedExtglob = (body, options) => {
+   return { risky: false };
+ };
+ 
++/**
++ * Characters a wildcard may have to absorb but that some star outputs cannot
++ * match: path separators, and the line terminators that `.` does not match.
++ */
++
++const ABSORB_CHECK_CHARS = ['/', '\\', '\n', '\r', '\u2028', '\u2029'];
++
++const LITERAL_SOURCE = /^(?:[^\\^$.*+?()[\]{}|]|\\[^a-zA-Z0-9])+/;
++const CLASS_SOURCE = /^\[(?:[^\\\]]|\\.)+\]/;
++const BRACKET_SOURCE = /^\((?:\?:)?((?:[^\\^$.*+?()[\]{}|]|\\[^a-zA-Z0-9])+)\|(\[(?:[^\\\]]|\\.)+\])\)/;
++
++const tokenSource = token => (token.output != null ? token.output : token.value);
++const literalChars = source => source.replace(/\\(.)/g, '$1');
++
++/**
++ * True when an extglob body contains a wildcard: `*`, `**`, a `!(...)` (which
++ * ends in a star), or a repeated extglob that was flattened into one.
++ * Repeating such a body nests the wildcard's unbounded quantifier inside the
++ * repeat.
++ */
++
++const hasRepeatedWildcard = bodyTokens => {
++  const stack = [];
++
++  for (const token of bodyTokens) {
++    if (token.type === 'paren') {
++      if (token.value === '(') {
++        stack.push(token.prev && token.prev.type === 'negate' ? 'negate' : 'group');
++      } else if (token.value === ')') {
++        stack.pop();
++      }
++      continue;
++    }
++
++    if (stack.includes('negate')) continue;
++    if (token.wildcard === true || token.type === 'negate') return true;
++    if ((token.type === 'star' || token.type === 'globstar') && tokenSource(token) !== '') {
++      return true;
++    }
++  }
++
++  return false;
++};
++
++/**
++ * True when an extglob body is exactly one `!(...)`, which compiles to a
++ * zero-width test followed by a star.
++ */
++
++const isRepeatedNegation = (bodyTokens, stars) => {
++  const first = bodyTokens[0];
++  const open = bodyTokens[1];
++  const close = bodyTokens[bodyTokens.length - 1];
++
++  if (!first || first.type !== 'negate' || !open || open.type !== 'paren' || open.value !== '(') {
++    return false;
++  }
++
++  let depth = 0;
++  for (let i = 1; i < bodyTokens.length; i++) {
++    const token = bodyTokens[i];
++    if (token.type !== 'paren') continue;
++    if (token.value === '(') depth++;
++    if (token.value === ')') depth--;
++    if (depth === 0 && i !== bodyTokens.length - 1) return false;
++  }
++
++  const output = tokenSource(close);
++  return depth === 0 && close.extglob === true &&
++    stars.some(s => output === `))${s})` || output === `)$))${s}`);
++};
++
++/**
++ * Read the regex source of a repeated extglob body as branches of pieces: a
++ * wildcard star (with the characters it cannot match), or fixed text or a
++ * one-character class (with a test for whether it can match a character).
++ * Returns `undefined` for any other syntax.
++ */
++
++const readBodyPieces = (source, stars, flags) => {
++  const branches = [[]];
++  const pieces = () => branches[branches.length - 1];
++  let i = 0;
++
++  while (i < source.length) {
++    const star = stars.find(s => source.startsWith(s, i));
++
++    if (star) {
++      const re = new RegExp(`^(?:${star})$`, flags);
++      pieces().push({ star: true, source: star, excludes: ABSORB_CHECK_CHARS.filter(ch => !re.test(ch)) });
++      i += star.length;
++      continue;
++    }
++
++    const rest = source.slice(i);
++    const bracket = BRACKET_SOURCE.exec(rest);
++
++    if (bracket) {
++      const chars = literalChars(bracket[1]);
++      const re = new RegExp(`^${bracket[2]}$`, flags);
++      const plain = `(?:${bracket[1]}|${bracket[2]})`;
++      pieces().push({ star: false, source: bracket[0], plain, matches: ch => chars.includes(ch) || re.test(ch) });
++      i += bracket[0].length;
++      continue;
++    }
++
++    const cls = CLASS_SOURCE.exec(rest);
++
++    if (cls) {
++      const re = new RegExp(`^${cls[0]}$`, flags);
++      pieces().push({ star: false, source: cls[0], matches: ch => re.test(ch) });
++      i += cls[0].length;
++      continue;
++    }
++
++    const literal = LITERAL_SOURCE.exec(rest);
++
++    if (literal) {
++      const chars = literalChars(literal[0]);
++      pieces().push({ star: false, source: literal[0], matches: ch => chars.includes(ch) });
++      i += literal[0].length;
++      continue;
++    }
++
++    if (source[i] === '|') {
++      branches.push([]);
++      i++;
++      continue;
++    }
++
++    return;
++  }
++
++  return branches;
++};
++
++/**
++ * Rewrite a repeated extglob body that contains wildcards so that no
++ * wildcard sits inside the repeat (CVE-2026-112366). Returns the regex source
++ * for the whole repeat, or `undefined` when no exact rewrite is known.
++ *
++ * The body must be branches of stars, fixed text, `?` and brackets, and every
++ * character any branch can match must also be matched by every star, so a
++ * star can absorb whole repeats. Let `F` be the branches without a star and
++ * `T` the branches with one. For one match `u` of the body followed by
++ * another, `v`:
++ *
++ * - with a single branch, the last star of `u` absorbs the rest of `u` and all
++ *   of `v` up to `v`'s text after its last star, so `uv` is one match and
++ *   `+(T)` matches exactly what `@(T)` matches;
++ * - when every `T` ends with a star, a `T` match absorbs every repeat after it,
++ *   so a repeat is some `F` matches then one match of any branch:
++ *   `(?:F)*(?:F|T)`;
++ * - when every `T` starts with a star, a `T` match absorbs every repeat before
++ *   it: `(?:F|T)(?:F)*`.
++ *
++ * `*(...)` also matches the empty string, so its rewrite is made optional.
++ */
++
++const flattenRepeatedWildcard = (bodySource, type, stars, flags) => {
++  let branches;
++
++  try {
++    branches = readBodyPieces(bodySource, stars, flags);
++  } catch (err) {
++    return;
++  }
++
++  if (!branches || branches.some(branch => branch.length === 0)) return;
++
++  const pieces = branches.flat();
++  const excludes = [...new Set(pieces.filter(p => p.star).flatMap(p => p.excludes))];
++  if (pieces.some(p => !p.star && excludes.some(ch => p.matches(ch)))) return;
++
++  // The fixed branches are written twice; the second copy captures nothing, so
++  // `capture: true` keeps the same groups in the same order.
++  const join = (list, key) => list.map(branch => branch.map(p => p[key] || p.source).join('')).join('|');
++  const fixed = branches.filter(branch => !branch.some(p => p.star));
++  const starred = branches.filter(branch => branch.some(p => p.star));
++  const all = `(?:${join(branches, 'source')})`;
++  const rest = fixed.length ? `(?:${join(fixed, 'plain')})*` : '';
++  let output;
++
++  if (starred.length === 0) {
++    return;
++  } else if (branches.length === 1) {
++    output = all;
++  } else if (starred.every(branch => branch[branch.length - 1].star)) {
++    output = rest + all;
++  } else if (starred.every(branch => branch[0].star)) {
++    output = all + rest;
++  } else {
++    return;
++  }
++
++  return type === 'star' ? `(?:${output})?` : output;
++};
++
+ /**
+  * Parse the given input string.
+  * @param {String} input
+@@ -533,6 +731,7 @@ const parse = (input, options) => {
+     increment('parens');
+     push({ type, value, output: state.output ? '' : ONE_CHAR });
+     push({ type: 'paren', extglob: true, value: advance(), output });
++    token.bodyPrefix = state.output;
+     extglobs.push(token);
+   };
+ 
+@@ -540,8 +739,49 @@ const parse = (input, options) => {
+     const literal = input.slice(token.startIndex, state.index + 1);
+     const body = input.slice(token.startIndex + 2, state.index);
+     const analysis = analyzeRepeatedExtglob(body, opts);
++    const repeated = token.type === 'plus' || token.type === 'star';
++    let output = token.close + (opts.capture ? ')' : '');
++    let flattened;
++
++    // A wildcard inside a repeat nests one unbounded quantifier in another,
++    // which backtracks exponentially on input that almost matches
++    // (CVE-2026-112366). Rewrite the repeat exactly when we can, and treat it
++    // as risky otherwise.
++    if (repeated && !analysis.risky && opts.maxExtglobRecursion !== false) {
++      const bodyTokens = tokens.slice(token.tokensIndex + 2);
++
++      if (isRepeatedNegation(bodyTokens, [star, STAR, globstar(opts)])) {
++        // `+(!(x))` is a zero-width test followed by a star, so the first
++        // repeat's star absorbs every later repeat: one repeat is enough.
++        tokens[token.tokensIndex].wildcard = true;
++        output = (token.type === 'star' ? ')?' : ')') + (opts.capture ? ')' : '');
++      } else if (hasRepeatedWildcard(bodyTokens)) {
++        const flags = (opts.flags || (opts.nocase ? 'i' : '')).replace(/[gy]/g, '');
++        const bodySource = state.output.startsWith(token.bodyPrefix) ? state.output.slice(token.bodyPrefix.length) : undefined;
++        flattened = bodySource !== undefined ? flattenRepeatedWildcard(bodySource, token.type, [star, '.*?'], flags) : undefined;
++        if (!flattened) analysis.risky = true;
++      }
++    }
++
++    if (flattened) {
++      const open = tokens[token.tokensIndex];
++
++      open.output = (token.output ? '' : ONE_CHAR) + (opts.capture ? `(${flattened})` : flattened);
++      open.wildcard = true;
++
++      for (let i = token.tokensIndex + 1; i < tokens.length; i++) {
++        tokens[i].value = '';
++        tokens[i].output = '';
++      }
++
++      state.output = token.output + open.output;
+ 
+-    if ((token.type === 'plus' || token.type === 'star') && analysis.risky) {
++      push({ type: 'paren', extglob: true, value, output: '' });
++      decrement('parens');
++      return;
++    }
++
++    if (repeated && analysis.risky) {
+       const safeOutput = analysis.safeOutput
+         ? (token.output ? '' : ONE_CHAR) + (opts.capture ? `(${analysis.safeOutput})` : analysis.safeOutput)
+         : undefined;
+@@ -565,7 +805,6 @@ const parse = (input, options) => {
+       return;
+     }
+ 
+-    let output = token.close + (opts.capture ? ')' : '');
+     let rest;
+ 
+     if (token.type === 'negate') {
